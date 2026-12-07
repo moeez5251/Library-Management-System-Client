@@ -2,20 +2,18 @@ from fastapi import APIRouter, HTTPException
 router = APIRouter(prefix="/mail", tags=["mails"])
 from app.utils.mailer.mail import send_email
 from app.schemas.mails import Mail,Issue_mail
-from app.database import get_connection
+from app.database import get_db
 import random
+from datetime import datetime, timezone
 from threading import Timer
 
+
 def otpremove(email):
-    conn=get_connection()
-    cursor=conn.cursor()
-    cursor.execute("DELETE FROM otps WHERE Email = ?", (email,))
-    conn.commit()
-    conn.close()
+    db = get_db()
+    db["otps"].delete_many({"Email": email})
+
 
 def send_otp(body: Mail):
-    conn = get_connection()
-    cursor = conn.cursor()
     try:
        randomotp=str(random.randint(100000,999999))
        html = f"""
@@ -176,10 +174,13 @@ def send_otp(body: Mail):
 
         © 2025 XLMS. All rights reserved.
         """
-       cursor.execute("DELETE FROM otps WHERE Email = ?", (body.to,))
-       conn.commit()
-       cursor.execute("INSERT INTO otps (Email, OTPCode) VALUES (?, ?)", (body.to, randomotp))
-       conn.commit()
+       db = get_db()
+       db["otps"].delete_many({"Email": body.to})
+       db["otps"].insert_one({
+           "Email": body.to,
+           "OTPCode": randomotp,
+           "createdAt": datetime.now(timezone.utc),
+       })
        send_email(body.to, "XLMS Email Verification", text, html)
        Timer(10 * 60, otpremove, [body.to]).start()
        return {"message": "Email sent successfully"}
@@ -187,12 +188,9 @@ def send_otp(body: Mail):
     except Exception as e:
         print(e)
         raise HTTPException(status_code=500, detail=f"Failed to send email: {e}")
-    finally:
-        conn.close()
+
 
 def reset_otp(body: Mail):
-    conn = get_connection()
-    cursor = conn.cursor()
     try:
        randomotp=str(random.randint(100000,999999))
        html = f"""
@@ -347,10 +345,13 @@ This email was sent to: {body.to}
 © 2025 XLMS. All rights reserved.
     """
 
-       cursor.execute("DELETE FROM otps WHERE Email = ?", (body.to,))
-       conn.commit()
-       cursor.execute("INSERT INTO otps (Email, OTPCode) VALUES (?, ?)", (body.to, randomotp))
-       conn.commit()
+       db = get_db()
+       db["otps"].delete_many({"Email": body.to})
+       db["otps"].insert_one({
+           "Email": body.to,
+           "OTPCode": randomotp,
+           "createdAt": datetime.now(timezone.utc),
+       })
        send_email(body.to, "XLMS Email Verification", text, html)
        Timer(10 * 60, otpremove, [body.to]).start()
        return {"message": "Email sent successfully"}
@@ -358,8 +359,6 @@ This email was sent to: {body.to}
     except Exception as e:
         print(e)
         raise HTTPException(status_code=500, detail=f"Failed to send email: {e}")
-    finally:
-        conn.close()
 
 def issue_mail(body:Issue_mail):
     try:

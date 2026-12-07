@@ -1,120 +1,182 @@
-from decimal import Decimal
-from fastapi import APIRouter, HTTPException,Request
-from app.schemas.lenders import  ReturnBook
-from app.database import get_connection
-from datetime import date, timedelta,datetime
+from fastapi import HTTPException, Request
+from pymongo import ReturnDocument
+from app.schemas.lenders import ReturnBook
+from app.database import get_db, get_next_sequence
+from datetime import date, timedelta, datetime
 from app.controllers.notifications import add_notification
 from app.schemas.notifications import Notification_ADD
-def get_lendings(request:Request):
-    conn=get_connection()
-    cursor=conn.cursor()
-    try:
-       cursor.execute("SELECT * FROM borrower WHERE user_id=?", (request.state.user["user_id"],))
-       result=cursor.fetchall()
-       keys=["Borrower_ID", "user_id", "Name", "BookTitle","Category", "Author", "IssuedDate", "DueDate", "CopiesLent", "FinePerDay", "Price", "Book_ID","Status"]
-       lendings_dict_list = [dict(zip(keys, lending)) for lending in result]
-       return lendings_dict_list
-    except Exception as e:  
-        raise HTTPException(status_code=500, detail=f"Database error {e}",)
-    finally:
-        conn.close()
 
-def return_book(lender: ReturnBook,request:Request):
-    conn=get_connection()
-    cursor=conn.cursor()
+
+def _parse_date(val):
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    if isinstance(val, str):
+        for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%d/%m/%Y"):
+            try:
+                return datetime.strptime(val[:10], fmt).date()
+            except ValueError:
+                continue
+        return datetime.fromisoformat(val).date()
+    raise ValueError(f"Unsupported date value: {val}")
+
+
+def get_lendings(request: Request):
     try:
-        cursor.execute("UPDATE borrower SET Status = 'Returned'  OUTPUT INSERTED.CopiesLent WHERE user_id = ? AND Book_ID = ? AND Borrower_ID = ?", (request.state.user["user_id"], lender.book_id, lender.borrower_id))
-        result=cursor.fetchone()
-        conn.commit()
-        user=cursor.execute("SELECT Cost FROM users WHERE User_id=?", (request.state.user["user_id"],)).fetchone()
-        book=cursor.execute("SELECT IssuedDate,DueDate, Price,CopiesLent FROM borrower WHERE Borrower_ID=?", (lender.borrower_id,)).fetchone()
-        days=(book[1]-book[0]).days
-        cursor.execute("UPDATE users SET Cost = ? WHERE User_id=?", str(int(user[0]) - int(book[3]) * int(book[2]) * days), request.state.user["user_id"])
-        conn.commit()
-        if result[0] == 1:
-            cursor.execute("SELECT TOP 1 * FROM reserved WHERE Book_ID = ?", (lender.book_id,))
-            reservation=cursor.fetchone()
+        db = get_db()
+        user_id = request.state.user["user_id"]
+        lendings = list(db["borrower"].find({"user_id": user_id}, {"_id": 0}))
+        return lendings
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database error {e}")
+
+
+def return_book(lender: ReturnBook, request: Request):
+    try:
+        db = get_db()
+        user_id = request.state.user["user_id"]
+
+        borrower_record = db["borrower"].find_one_and_update(
+            {
+                "user_id": user_id,
+                "Book_ID": lender.book_id,
+                "Borrower_ID": lender.borrower_id,
+            },
+            {"$set": {"Status": "Returned"}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not borrower_record:
+            raise HTTPException(status_code=404, detail="Borrower record not found")
+
+        copies_lent = int(borrower_record["CopiesLent"])
+
+        user_doc = db["users"].find_one({"User_id": user_id}, {"_id": 0, "Cost": 1})
+        if not user_doc:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        issued_d = _parse_date(borrower_record["IssuedDate"])
+        due_d = _parse_date(borrower_record["DueDate"])
+        days = (due_d - issued_d).days
+        new_cost = int(user_doc["Cost"]) - int(borrower_record["CopiesLent"]) * int(borrower_record["Price"]) * days
+        db["users"].update_one({"User_id": user_id}, {"$set": {"Cost": new_cost}})
+
+        reservation = db["reserved"].find_one(
+            {"Book_ID": lender.book_id},
+            sort=[("Reservation_ID", 1)],
+        )
+
+        if copies_lent == 1:
             if not reservation:
-                cursor.execute("SELECT Available from books WHERE Book_ID=?", (lender.book_id,))
-                result=cursor.fetchone()
-                cursor.execute("UPDATE books SET Status = 'Available', Available=? OUTPUT INSERTED.Book_Title WHERE Book_ID = ?", (str(int(result[0]) + 1), lender.book_id))
-                book=cursor.fetchone()
-                add_notification(Notification_ADD(UserId=request.state.user["user_id"], Message=f"Book {book[0]} returned on {date.today().strftime('%d/%m/%Y')}", IsRead=0, CreatedAt=datetime.now().strftime("%d/%m/%Y, %H:%M:%S")), request)
-                conn.commit()
+                book_doc = db["books"].find_one(
+                    {"Book_ID": lender.book_id},
+                    {"_id": 0, "Available": 1, "Book_Title": 1},
+                )
+                db["books"].update_one(
+                    {"Book_ID": lender.book_id},
+                    {"$set": {"Status": "Available", "Available": int(book_doc["Available"]) + 1}},
+                )
+                add_notification(
+                    Notification_ADD(
+                        UserId=user_id,
+                        Message=f"Book {book_doc['Book_Title']} returned on {date.today().strftime('%d/%m/%Y')}",
+                        IsRead=0,
+                        CreatedAt=datetime.now().strftime("%d/%m/%Y, %H:%M:%S"),
+                    ),
+                    request,
+                )
                 return {"message": "Book returned successfully"}
-            cursor.execute("SELECT Book_Title,Category,Author,Price from books WHERE Book_ID=?", (lender.book_id,))
-            book=cursor.fetchone()
-            cursor.execute("SELECT User_Name from users WHERE User_id=?", (reservation[1],))
-            user=cursor.fetchone()
-            cursor.execute("""
-    INSERT INTO borrower (
-        Book_ID, user_id, Name, BookTitle, Author,
-        IssuedDate, DueDate, CopiesLent, FinePerDay, Price, Category
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-""", (
-    str(lender.book_id),                              # varchar
-    str(reservation[1]),                              # varchar
-    str(user[0]),                                     # varchar
-    str(book[0]),                                     # varchar
-    str(book[2]),                                     # varchar
-    date.today().strftime("%Y-%m-%d"),                # date
-    (date.today() + timedelta(days=2)).strftime("%Y-%m-%d"),  # date
-    int(1),                                           # CopiesLent (int)
-    int(100),                                           # FinePerDay (int)
-    Decimal(book[3]),                              # Price (decimal(10,2))
-    str(book[1]),                                     # varchar
-))
-            conn.commit()
-            cursor.execute("DELETE FROM reserved WHERE Reservation_ID = ?", (reservation[0],))
-            conn.commit()
+
+            book_info = db["books"].find_one(
+                {"Book_ID": lender.book_id},
+                {"_id": 0, "Book_Title": 1, "Category": 1, "Author": 1, "Price": 1},
+            )
+            reserved_user = db["users"].find_one(
+                {"User_id": reservation["User_ID"]},
+                {"_id": 0, "User_Name": 1},
+            )
+            new_borrower_id = get_next_sequence("Borrower_ID")
+            db["borrower"].insert_one(
+                {
+                    "Borrower_ID": new_borrower_id,
+                    "Book_ID": str(lender.book_id),
+                    "user_id": str(reservation["User_ID"]),
+                    "Name": str(reserved_user["User_Name"]),
+                    "BookTitle": str(book_info["Book_Title"]),
+                    "Author": str(book_info["Author"]),
+                    "IssuedDate": date.today().strftime("%Y-%m-%d"),
+                    "DueDate": (date.today() + timedelta(days=2)).strftime("%Y-%m-%d"),
+                    "CopiesLent": 1,
+                    "FinePerDay": 100,
+                    "Price": float(book_info["Price"]),
+                    "Category": str(book_info["Category"]),
+                    "Status": "Not Returned",
+                }
+            )
+            db["reserved"].delete_one({"Reservation_ID": reservation["Reservation_ID"]})
         else:
-            cursor.execute("SELECT TOP 1 * FROM reserved WHERE Book_ID = ?", (lender.book_id,))
-            reservation=cursor.fetchone()
             if reservation:
-                cursor.execute("SELECT Book_Title,Category,Author,Price from books WHERE Book_ID=?", (lender.book_id,))
-                book=cursor.fetchone()
-                cursor.execute("SELECT User_Name from users WHERE User_id=?", (reservation[1],))
-                user=cursor.fetchone()
-                cursor.execute("""
-    INSERT INTO borrower (
-        Book_ID, user_id, Name, BookTitle, Author,
-        IssuedDate, DueDate, CopiesLent, FinePerDay, Price, Category
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-""", (
-    str(lender.book_id),                              # varchar
-    str(reservation[1]),                              # varchar 
-    str(user[0]),                                     # varchar
-    str(book[0]),                                     # varchar
-    str(book[2]),                                     # varchar
-    date.today().strftime("%Y-%m-%d"),                # date
-    (date.today() + timedelta(days=2)).strftime("%Y-%m-%d"),  # date
-    int(1),                                           # CopiesLent (int)
-    int(100),                                           # FinePerDay (int)
-    Decimal(book[3]),                                 # Price (decimal(10,2))
-    str(book[1]),                                     # varchar
-))
-                conn.commit()
-                cursor.execute("DELETE FROM reserved WHERE Reservation_ID = ?", (reservation[0],))
-                conn.commit()
-                cursor.execute("SELECT Available from books WHERE Book_ID=?", (lender.book_id,))
-                result1=cursor.fetchone()
-                cursor.execute("UPDATE books SET Available=?,status='Available' OUTPUT INSERTED.Book_Title WHERE Book_ID = ?",str(int(result[0]) + int(result1[0]) -1), lender.book_id)
-                book=cursor.fetchone()
-                add_notification(Notification_ADD(UserId=request.state.user["user_id"], Message=f"Book {book[0]} returned on {date.today().strftime('%d/%m/%Y')}", IsRead=0, CreatedAt=datetime.now().strftime("%d/%m/%Y, %H:%M:%S")), request)
-                conn.commit()
+                book_info = db["books"].find_one(
+                    {"Book_ID": lender.book_id},
+                    {"_id": 0, "Book_Title": 1, "Category": 1, "Author": 1, "Price": 1, "Available": 1},
+                )
+                reserved_user = db["users"].find_one(
+                    {"User_id": reservation["User_ID"]},
+                    {"_id": 0, "User_Name": 1},
+                )
+                new_borrower_id = get_next_sequence("Borrower_ID")
+                db["borrower"].insert_one(
+                    {
+                        "Borrower_ID": new_borrower_id,
+                        "Book_ID": str(lender.book_id),
+                        "user_id": str(reservation["User_ID"]),
+                        "Name": str(reserved_user["User_Name"]),
+                        "BookTitle": str(book_info["Book_Title"]),
+                        "Author": str(book_info["Author"]),
+                        "IssuedDate": date.today().strftime("%Y-%m-%d"),
+                        "DueDate": (date.today() + timedelta(days=2)).strftime("%Y-%m-%d"),
+                        "CopiesLent": 1,
+                        "FinePerDay": 100,
+                        "Price": float(book_info["Price"]),
+                        "Category": str(book_info["Category"]),
+                        "Status": "Not Returned",
+                    }
+                )
+                db["reserved"].delete_one({"Reservation_ID": reservation["Reservation_ID"]})
+                db["books"].update_one(
+                    {"Book_ID": lender.book_id},
+                    {"$set": {"Available": copies_lent + int(book_info["Available"]) - 1, "Status": "Available"}},
+                )
+                add_notification(
+                    Notification_ADD(
+                        UserId=user_id,
+                        Message=f"Book {book_info['Book_Title']} returned on {date.today().strftime('%d/%m/%Y')}",
+                        IsRead=0,
+                        CreatedAt=datetime.now().strftime("%d/%m/%Y, %H:%M:%S"),
+                    ),
+                    request,
+                )
                 return {"message": "Book returned successfully"}
-        cursor.execute("SELECT Available from books WHERE Book_ID=?", (lender.book_id,))
-        result1=cursor.fetchone()
-        cursor.execute("UPDATE books SET Available=?,Status='Available' OUTPUT INSERTED.Book_Title WHERE Book_ID = ?", (str(int(result[0]) + int(result1[0])), lender.book_id))
-        book=cursor.fetchone()
-        add_notification(Notification_ADD(UserId=request.state.user["user_id"],Message=f"Book {book[0]} returned on {date.today().strftime('%d/%m/%Y')}", IsRead=0, CreatedAt=datetime.now().strftime("%d/%m/%Y, %H:%M:%S")),request)
-        conn.commit()
+
+        book_doc = db["books"].find_one(
+            {"Book_ID": lender.book_id},
+            {"_id": 0, "Available": 1, "Book_Title": 1},
+        )
+        db["books"].update_one(
+            {"Book_ID": lender.book_id},
+            {"$set": {"Available": copies_lent + int(book_doc["Available"]), "Status": "Available"}},
+        )
+        add_notification(
+            Notification_ADD(
+                UserId=user_id,
+                Message=f"Book {book_doc['Book_Title']} returned on {date.today().strftime('%d/%m/%Y')}",
+                IsRead=0,
+                CreatedAt=datetime.now().strftime("%d/%m/%Y, %H:%M:%S"),
+            ),
+            request,
+        )
         return {"message": "Book returned successfully"}
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error {e}",)
-    finally:
-        conn.close()
+        raise HTTPException(status_code=500, detail=f"Database error {e}")

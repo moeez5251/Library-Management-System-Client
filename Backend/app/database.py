@@ -1,14 +1,19 @@
-import pyodbc
+from pymongo import MongoClient, ReturnDocument
 from app.core.config import settings
 
-connection_string = (
-    f"DRIVER={{ODBC Driver 18 for SQL Server}};"
-    f"SERVER={settings.db_server};"
-    f"DATABASE={settings.db_database};"
-    f"UID={settings.db_username};"
-    f"PWD={settings.db_password};"
-    "TrustServerCertificate=yes;"
-)
+client = MongoClient(settings.MONGO_URI)
+db = client[settings.MONGO_DB or "XLMS"]
 
-def get_connection():
-    return pyodbc.connect(connection_string)
+
+def get_db():
+    return db
+
+
+def get_next_sequence(name: str) -> int:
+    doc = db["counters"].find_one_and_update(
+        {"_id": name},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return int(doc["seq"])

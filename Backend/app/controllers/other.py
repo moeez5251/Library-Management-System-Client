@@ -1,59 +1,89 @@
-from fastapi import HTTPException,Request
-from app.database import get_connection
+from fastapi import HTTPException, Request
+from app.database import get_db
+from datetime import datetime, date
 
-def chart_details(request:Request):
-    conn=get_connection()
-    cursor=conn.cursor()
+
+def _parse_date(val):
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    if isinstance(val, str):
+        for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%d/%m/%Y"):
+            try:
+                return datetime.strptime(val[:10], fmt).date()
+            except ValueError:
+                continue
+        try:
+            return datetime.fromisoformat(val).date()
+        except ValueError:
+            return None
+    return None
+
+
+def chart_details(request: Request):
     try:
-        returned=cursor.execute("SELECT COUNT(*) FROM borrower WHERE user_id = ? AND Status='Returned'", (request.state.user["user_id"],)).fetchone()[0]
-        overdue=cursor.execute("SELECT COUNT(*) FROM borrower WHERE DueDate < GETDATE() AND Status='not returned'  AND user_id = ? ", (request.state.user["user_id"],)).fetchone()[0]
-        return {"returned":returned,"overdue":overdue}
+        db = get_db()
+        user_id = request.state.user["user_id"]
+        returned = db["borrower"].count_documents({"user_id": user_id, "Status": "Returned"})
+
+        today = date.today()
+        not_returned = db["borrower"].find(
+            {"user_id": user_id, "Status": {"$regex": "^not returned$", "$options": "i"}},
+            {"_id": 0, "DueDate": 1},
+        )
+        overdue = sum(
+            1 for b in not_returned if (d := _parse_date(b.get("DueDate"))) is not None and d < today
+        )
+        return {"returned": returned, "overdue": overdue}
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error {e}",)
-    finally:
-        conn.close()
+        raise HTTPException(status_code=500, detail=f"Database error {e}")
 
-def lending_activity(request:Request):
-    conn = get_connection()
-    cursor = conn.cursor()
+
+def lending_activity(request: Request):
     try:
-        cursor.execute("""
-            SELECT DATENAME(MONTH, TRY_CONVERT(datetime, IssuedDate, 101)) AS MonthName, COUNT(*) AS Count
-            FROM borrower
-            WHERE user_id = ?
-            GROUP BY DATENAME(MONTH, TRY_CONVERT(datetime, IssuedDate, 101))
-        """, (request.state.user["user_id"],))
-        
+        db = get_db()
+        user_id = request.state.user["user_id"]
+        records = db["borrower"].find({"user_id": user_id}, {"_id": 0, "IssuedDate": 1})
+
         months = {
             "January": 0, "February": 0, "March": 0, "April": 0,
             "May": 0, "June": 0, "July": 0, "August": 0,
-            "September": 0, "October": 0, "November": 0, "December": 0
+            "September": 0, "October": 0, "November": 0, "December": 0,
         }
-
-        for month_name, count in cursor.fetchall():
-            if month_name: 
-                months[month_name] = count
+        for rec in records:
+            d = _parse_date(rec.get("IssuedDate"))
+            if d:
+                m_name = d.strftime("%B")
+                if m_name in months:
+                    months[m_name] += 1
 
         return months
-
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Database error {e}")
-    finally:
-        conn.close()
 
-def other_get(request:Request):
-    conn=get_connection()
-    cursor=conn.cursor()
+
+def other_get(request: Request):
     try:
-        lended=cursor.execute("SELECT COUNT(*) FROM borrower WHERE user_id = ? AND Status='not returned'", (request.state.user["user_id"],)).fetchone()[0]
-        overdue=cursor.execute("SELECT COUNT(*) FROM borrower WHERE DueDate < GETDATE() AND Status='not returned'  AND user_id = ? ", (request.state.user["user_id"],)).fetchone()[0]
-        reserved=cursor.execute("SELECT COUNT(*) FROM reserved WHERE user_id = ?", (request.state.user["user_id"],)).fetchone()[0]
-        return {"lended":lended,"overdue":overdue,"reserved":reserved}
+        db = get_db()
+        user_id = request.state.user["user_id"]
+        today = date.today()
+
+        not_returned = list(
+            db["borrower"].find(
+                {"user_id": user_id, "Status": {"$regex": "^not returned$", "$options": "i"}},
+                {"_id": 0, "DueDate": 1},
+            )
+        )
+        lended = len(not_returned)
+        overdue = sum(
+            1 for b in not_returned if (d := _parse_date(b.get("DueDate"))) is not None and d < today
+        )
+        reserved = db["reserved"].count_documents({"User_ID": user_id})
+        return {"lended": lended, "overdue": overdue, "reserved": reserved}
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error {e}",)
-    finally:
-        conn.close()
+        raise HTTPException(status_code=500, detail=f"Database error {e}")

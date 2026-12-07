@@ -1,29 +1,35 @@
-from fastapi import APIRouter, HTTPException
-from app.database import get_connection
+from fastapi import HTTPException
+from app.database import get_db
 import uuid
-from datetime import datetime, timedelta,timezone
+from datetime import datetime, timedelta
 import pytz
 from app.schemas.user import EmailRequest
 from app.utils.mailer.mail import send_email
 
 
-def resetpassword(user:EmailRequest):
-    conn=get_connection()
-    cursor=conn.cursor()
+def resetpassword(user: EmailRequest):
     try:
+        db = get_db()
         pk_tz = pytz.timezone("Asia/Karachi")
         now = datetime.now(pk_tz)
         after_15_min = now + timedelta(minutes=30)
         fmt = "%d/%m/%Y, %H:%M:%S"
-        cursor.execute("select User_id,	User_Name from users where Email = ? AND Role = 'Standard-User'",(user.email,))
-        result=cursor.fetchone()
-        token=str(uuid.uuid4())
+        result = db["users"].find_one(
+            {"Email": user.email, "Role": "Standard-User"},
+            {"_id": 0, "User_id": 1, "User_Name": 1},
+        )
+        token = str(uuid.uuid4())
         if result is None:
             raise HTTPException(status_code=401, detail="No user found with this email")
-        cursor.execute("DELETE FROM PasswordResetTokens WHERE user_id = ?", (result[0],))
-        conn.commit()
-        cursor.execute("INSERT INTO PasswordResetTokens (token, user_id, expires_at, used) VALUES (?,?,?,?)", (str(token),result[0],after_15_min.strftime(fmt),False))
-        conn.commit()
+        db["passwordresettokens"].delete_many({"user_id": result["User_id"]})
+        db["passwordresettokens"].insert_one(
+            {
+                "token": str(token),
+                "user_id": result["User_id"],
+                "expires_at": after_15_min.strftime(fmt),
+                "used": False,
+            }
+        )
         html = f"""<!DOCTYPE html>
         <html lang="en">
         <head>
@@ -51,7 +57,7 @@ def resetpassword(user:EmailRequest):
                 <!-- Body -->
                 <tr>
                     <td align="center" style="padding:40px 30px; font-size:16px; color:#444444; line-height:1.6; font-family:inherit;">
-                    <p style="margin:0 0 20px;">Dear <strong>{result[1]}</strong>,</p>
+                    <p style="margin:0 0 20px;">Dear <strong>{result['User_Name']}</strong>,</p>
                     <p style="margin:0 0 25px;">We received a request to reset your account password. Please click the button below to set a new password:</p>
 
                     <!-- Button -->
@@ -88,7 +94,7 @@ def resetpassword(user:EmailRequest):
         """
         text=f"""Reset Your Password
 
-        Dear {result[1]},
+        Dear {result['User_Name']},
 
         We received a request to reset your account password.  
         Please click the link below to set a new password:

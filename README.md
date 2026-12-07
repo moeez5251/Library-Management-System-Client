@@ -8,7 +8,7 @@ A modern, full-featured **Library Management System** built with **Next.js** and
   <img src="https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js">
   <img src="https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React">
   <img src="https://img.shields.io/badge/TailwindCSS-38B2AC?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="TailwindCSS">
-  <img src="https://img.shields.io/badge/MS%20SQL-CC2927?style=for-the-badge&logo=microsoftsqlserver&logoColor=white" alt="MS SQL">
+  <img src="https://img.shields.io/badge/MongoDB-47A248?style=for-the-badge&logo=mongodb&logoColor=white" alt="MongoDB">
   <img src="https://img.shields.io/badge/NextAuth.js-000000?style=for-the-badge&logo=auth0&logoColor=white" alt="NextAuth.js">
   <img src="https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI">
 </p>
@@ -43,13 +43,13 @@ XLMS follows a **modular, layered architecture** to ensure clean separation of c
 ### High-Level Flow
 
 - **Frontend (Client-Side)**: Handles user interactions, rendering, and state management using Next.js and React.
-- **Backend (Server-Side)**: Processes business logic, authentication, and data validation via FastAPI with SQLAlchemy ORM.
-- **Database**: Stores persistent data in Microsoft SQL Server, with secure CRUD
+- **Backend (Server-Side)**: Processes business logic, authentication, and data validation via FastAPI with PyMongo.
+- **Database**: Stores persistent data in MongoDB, with secure CRUD
   operations.
 
 ## ⚙️ **Installation**
 
-To get started with XLMS on your local system, follow these steps. Note: You'll need Node.js (v18+), Python (v3.10+), and MS SQL Server installed.
+To get started with XLMS on your local system, follow these steps. Note: You'll need Node.js (v18+), Python (v3.10+), and MongoDB (Atlas or local) configured.
 
 ### Frontend (Client)
 
@@ -99,7 +99,7 @@ Pro Tip: Admins can access a dedicated panel for inventory audits and user manag
 | 📊**Analytics Dashboard** | Personalized history, stats, and exportable reports (CSV/PDF)                 |
 | 💬**Support Interface**   | Built-in FAQ, ticket system, and feedback forms                               |
 | 📱**Responsive Design**   | Mobile-first UI optimized for tablets, phones, and desktops with Tailwind CSS |
-| 🔒**Security**            | JWT tokens, input validation (Pydantic), and SQL injection prevention         |
+| 🔒**Security**            | JWT tokens, input validation (Pydantic), and parameterized MongoDB queries    |
 
 ---
 
@@ -112,7 +112,7 @@ Pro Tip: Admins can access a dedicated panel for inventory audits and user manag
 | **Authentication**     | ![NextAuth.js v5](https://img.shields.io/badge/NextAuth.js%20v5-000000?style=for-the-badge&logo=auth0&logoColor=white)                                                                                                                                                                                                                          |
 | **Notifications**      | ![Sonner](https://img.shields.io/badge/Sonner-000000?style=for-the-badge&logo=sonner&logoColor=white)                                                                                                                                                                                                                                           |
 | **Backend Framework**  | ![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi&logoColor=white)                                                                                                                                                                                                                                        |
-| **Database & ORM**     | ![Microsoft SQL Server](https://img.shields.io/badge/Microsoft%20SQL%20Server-CC2927?style=for-the-badge&logo=microsoft-sql-server&logoColor=white)                                                                                                                                                                                            |
+| **Database & Driver**  | ![MongoDB](https://img.shields.io/badge/MongoDB-47A248?style=for-the-badge&logo=mongodb&logoColor=white) ![PyMongo](https://img.shields.io/badge/PyMongo-47A248?style=for-the-badge&logo=mongodb&logoColor=white) |
 | **Validation & Utils** | ![Pydantic v2](https://img.shields.io/badge/Pydantic%20v2-E92063?style=for-the-badge&logo=pydantic&logoColor=white) ![Alembic](https://img.shields.io/badge/Alembic-4CB8C4?style=for-the-badge&logo=alembic&logoColor=white)                                                                                                                     |
 | **Deployment**         | ![Netlify](https://img.shields.io/badge/Netlify-00C7B7?style=for-the-badge&logo=netlify&logoColor=white)   ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)    ![Render](https://img.shields.io/badge/Render-000000?style=for-the-badge&logo=render&logoColor=white)                           |
 | **Testing & CI/CD**    | ![Git & GitHub](https://img.shields.io/badge/Git%20&%20GitHub-000000?style=for-the-badge&logo=github&logoColor=white)                                                                                                                                                                                                                           |

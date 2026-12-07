@@ -1,15 +1,14 @@
-from fastapi import APIRouter, HTTPException
-from app.database import get_connection
+from fastapi import HTTPException
+from app.database import get_db
 from app.schemas.otpschema import Otp
 from app.controllers.mails import otpremove
 
-def verifyotp(body:Otp):
-    conn=get_connection()
-    cursor=conn.cursor()
+
+def verifyotp(body: Otp):
     try:
-        cursor.execute("SELECT OTPCode FROM otps WHERE Email = ?", (body.email,))
-        result=cursor.fetchone()
-        if result is None or result[0] != body.otp:
+        db = get_db()
+        result = db["otps"].find_one({"Email": body.email}, {"_id": 0, "OTPCode": 1})
+        if result is None or result.get("OTPCode") != body.otp:
             raise HTTPException(status_code=401, detail="Invalid OTP")
         else:
             otpremove(body.email)
@@ -17,4 +16,4 @@ def verifyotp(body:Otp):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error {e}",)
+        raise HTTPException(status_code=500, detail=f"Database error {e}")
